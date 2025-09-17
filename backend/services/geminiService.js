@@ -1,112 +1,85 @@
-const axios = require('axios');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-class LLMService {
+class GeminiService {
   constructor() {
-    this.apiKey = process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY; // Fallback to any API key
-    this.baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
-    this.model = 'moonshotai/kimi-k2-instruct-0905'; // Free Groq model
-    this.maxRetries = 3;
-    this.requestDelay = 1000;
+    this.apiKey = process.env.GEMINI_API_KEY;
+    this.genAI = null;
+    this.model = null;
   }
 
   async testConnection() {
     try {
       if (!this.apiKey) {
-        throw new Error('API key not configured. Please set GROQ_API_KEY or get a free key from https://console.groq.com/');
+        throw new Error('GEMINI_API_KEY not configured');
       }
 
-      // Test with a simple request
-      await this.generateResponse('Hi', []);
-      console.log('Groq API connection successful');
+      this.genAI = new GoogleGenerativeAI(this.apiKey);
+      this.model = this.genAI.getGenerativeModel({ model: 'gemini-2.5-pro' });
+
+      // Test with a simple prompt
+      const result = await this.model.generateContent('Hello, this is a test.');
+      const response = await result.response;
+      console.log('Gemini API connection successful');
     } catch (error) {
-      console.error('Groq API connection failed:', error.message);
+      console.error('Gemini API connection failed:', error.message);
       throw error;
     }
   }
 
   async generateResponse(prompt, context = [], options = {}) {
     try {
+      if (!this.model) {
+        await this.testConnection();
+      }
+
       const systemPrompt = this.buildSystemPrompt();
       const contextPrompt = this.buildContextPrompt(context);
-      
-      const messages = [
-        {
-          role: "system",
-          content: systemPrompt
-        },
-        {
-          role: "user", 
-          content: `${contextPrompt}\n\nUser Question: ${prompt}`
-        }
-      ];
+      const fullPrompt = `${systemPrompt}\n\n${contextPrompt}\n\nUser Question: ${prompt}\n\nResponse:`;
 
-      const response = await axios.post(
-        this.baseUrl,
-        {
-          model: this.model,
-          messages: messages,
-          temperature: options.temperature || 0.7,
-          max_tokens: options.maxTokens || 500,
-          stream: false
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${this.apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: 30000
-        }
-      );
+      const generationConfig = {
+        temperature: options.temperature || 0.7,
+        topK: options.topK || 40,
+        topP: options.topP || 0.95,
+        maxOutputTokens: options.maxTokens || 1000,
+      };
 
-      if (response.data && response.data.choices && response.data.choices[0]) {
-        return response.data.choices[0].message.content;
-      } else {
-        throw new Error('Invalid response format');
-      }
+      const result = await this.model.generateContent(fullPrompt, {
+        generationConfig,
+      });
+
+      const response = await result.response;
+      return response.text();
     } catch (error) {
-      console.error('Error generating response:', error.message);
-      
-      if (error.response) {
-        console.error('API Error:', error.response.data);
-        throw new Error(`API Error: ${error.response.data.error?.message || error.response.statusText}`);
-      }
-      
+      console.error('Error generating response:', error);
       throw new Error(`Failed to generate response: ${error.message}`);
     }
   }
 
   async generateStreamingResponse(prompt, context = [], options = {}) {
     try {
+      if (!this.model) {
+        await this.testConnection();
+      }
+
       const systemPrompt = this.buildSystemPrompt();
       const contextPrompt = this.buildContextPrompt(context);
-      
-      const messages = [
-        {
-          role: "system",
-          content: systemPrompt
-        },
-        {
-          role: "user", 
-          content: `${contextPrompt}\n\nUser Question: ${prompt}`
-        }
-      ];
+      const fullPrompt = `${systemPrompt}\n\n${contextPrompt}\n\nUser Question: ${prompt}\n\nResponse:`;
 
-      // For streaming, we'll simulate it by breaking the response into chunks
-      const fullResponse = await this.generateResponse(prompt, context, options);
-      
-      // Create a fake stream generator
-      const createStream = function* () {
-        const words = fullResponse.split(' ');
-        for (let i = 0; i < words.length; i += 3) {
-          const chunk = words.slice(i, i + 3).join(' ') + ' ';
-          yield { text: () => chunk };
-        }
+      const generationConfig = {
+        temperature: options.temperature || 0.7,
+        topK: options.topK || 40,
+        topP: options.topP || 0.95,
+        maxOutputTokens: options.maxTokens || 1000,
       };
 
-      return createStream();
+      const result = await this.model.generateContentStream(fullPrompt, {
+        generationConfig,
+      });
+
+      return result.stream;
     } catch (error) {
       console.error('Error generating streaming response:', error);
-      throw error;
+      throw new Error(`Failed to generate streaming response: ${error.message}`);
     }
   }
 
@@ -203,7 +176,7 @@ Summary:`;
       await this.generateResponse('Health check test', [], { maxTokens: 10 });
       return { 
         status: 'healthy',
-        model: this.model,
+        model: 'gemini-pro',
         hasApiKey: !!this.apiKey 
       };
     } catch (error) {
@@ -216,4 +189,4 @@ Summary:`;
   }
 }
 
-module.exports = new LLMService();
+module.exports = new GeminiService();
